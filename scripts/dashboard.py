@@ -354,7 +354,7 @@ def render_dashboard() -> str:
     <div class="header-actions">
       <button class="secondary" onclick="refreshStatus()">刷新状态</button>
       <button class="blue" onclick="startSite(true)">打开预览</button>
-      <button class="publish-button" onclick="publish(true, this)">生成并发布到 GitHub</button>
+      <button class="publish-button" onclick="publish(true, false, this)">生成并发布到 GitHub</button>
     </div>
   </header>
 
@@ -440,8 +440,9 @@ def render_dashboard() -> str:
         </div>
         <div class="row" style="margin-top:12px">
           <button class="secondary" onclick="saveGit()">保存发布设置</button>
-          <button class="publish-button" onclick="publish(true, this)">生成并发布到 GitHub</button>
-          <button class="secondary publish-button" onclick="publish(false, this)">仅发布当前修改</button>
+          <button class="publish-button" onclick="publish(true, false, this)">生成新文章并发布</button>
+          <button class="warn publish-button" onclick="publish(true, true, this)">重写当前关键词并发布</button>
+          <button class="secondary publish-button" onclick="publish(false, false, this)">仅发布当前修改</button>
         </div>
       </section>
     </div>
@@ -758,7 +759,7 @@ def render_dashboard() -> str:
       await refreshStatus();
     }
 
-    async function publish(generateFirst, button) {
+    async function publish(generateFirst, overwrite, button) {
       hideNotice();
       let settings;
       try {
@@ -776,6 +777,7 @@ def render_dashboard() -> str:
         const limit = Number(document.querySelector("#publishLimit").value || "1");
         const data = await api("/api/publish", {
           generate: generateFirst,
+          overwrite,
           limit,
           keywordsText: document.querySelector("#keywords").value,
           ...settings
@@ -908,8 +910,9 @@ def start_publish_task(payload: dict[str, Any]) -> dict[str, Any]:
     validate_and_save_publish_settings(payload)
 
     generate = bool(payload.get("generate"))
+    overwrite = bool(payload.get("overwrite"))
     pending_keywords = get_pending_keywords(read_keywords())
-    if generate and pending_keywords:
+    if generate and (pending_keywords or overwrite):
         env = read_env()
         if not env.get("OPENAI_API_KEY"):
             raise RuntimeError("请先保存 OpenAI API Key。")
@@ -935,31 +938,38 @@ def start_publish_task(payload: dict[str, Any]) -> dict[str, Any]:
     limit = int(raw_limit) if raw_limit is not None else 1
     worker = threading.Thread(
         target=run_publish_task,
-        args=(task_id, generate, limit),
+        args=(task_id, generate, overwrite, limit),
         daemon=True,
     )
     worker.start()
     return {"ok": True, "message": "发布任务已启动，页面会持续显示进度。", "task": task}
 
 
-def run_publish_task(task_id: str, generate: bool, limit: int) -> None:
+def run_publish_task(task_id: str, generate: bool, overwrite: bool, limit: int) -> None:
     output_parts: list[str] = []
     try:
         pending_keywords = get_pending_keywords(read_keywords())
-        if generate and pending_keywords:
+        if generate and (pending_keywords or overwrite):
             update_task(task_id, step="检查 OpenAI API", message="正在验证 API Key 和模型是否可用。")
             test_openai_connection()
             output_parts.append("OpenAI API Key 和模型验证成功。")
 
-            article_count = len(pending_keywords) if limit <= 0 else min(limit, len(pending_keywords))
+            source_count = len(read_keywords()) if overwrite else len(pending_keywords)
+            article_count = source_count if limit <= 0 else min(limit, source_count)
             update_task(
                 task_id,
                 step="生成文章",
-                message=f"发现 {len(pending_keywords)} 个待生成关键词，正在生成 {article_count} 篇文章。",
+                message=(
+                    f"正在重写 {article_count} 篇已有文章。"
+                    if overwrite
+                    else f"发现 {len(pending_keywords)} 个待生成关键词，正在生成 {article_count} 篇文章。"
+                ),
             )
             command = [sys.executable, "scripts/generate_articles.py"]
             if limit > 0:
                 command += ["--limit", str(limit)]
+            if overwrite:
+                command.append("--overwrite")
             output_parts.append(run_command(command, timeout=900))
         elif generate:
             output_parts.append("所有关键词均已生成，本次继续发布当前已有修改。")

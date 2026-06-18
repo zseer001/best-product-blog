@@ -141,13 +141,81 @@ def generate_with_openai(keyword: str, api_key: str | None) -> dict[str, object]
     except urllib.error.URLError as error:
         raise RuntimeError(f"无法连接 API 服务：{error.reason}") from error
 
-    article = parse_json_object(output_text)
-    required = {"title", "slug", "description", "tags", "category", "body"}
-    missing = sorted(required - article.keys())
-    if missing:
-        raise RuntimeError(f"API 返回的文章缺少字段：{', '.join(missing)}")
-    article["slug"] = slugify(str(article.get("slug") or keyword))
+    article = normalize_generated_article(parse_json_object(output_text), keyword)
     return article
+
+
+def normalize_generated_article(raw: dict[str, object], keyword: str) -> dict[str, object]:
+    metadata = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+    seo = raw.get("seo") if isinstance(raw.get("seo"), dict) else {}
+    sources = [raw, metadata, seo]
+
+    def first_value(*names: str) -> object | None:
+        for source in sources:
+            for name in names:
+                value = source.get(name)
+                if value not in (None, "", []):
+                    return value
+        return None
+
+    title = str(first_value("title", "headline", "seo_title", "seoTitle") or title_case(keyword)).strip()
+    slug = slugify(str(first_value("slug", "url_slug", "urlSlug") or keyword))
+    body = str(
+        first_value("body", "content", "markdown", "article", "article_body", "articleBody") or ""
+    ).strip()
+    if not body:
+        raise RuntimeError("API 返回内容缺少文章正文，请尝试切换接口格式或模型。")
+
+    description_value = first_value(
+        "description",
+        "meta_description",
+        "metaDescription",
+        "seo_description",
+        "seoDescription",
+        "summary",
+        "excerpt",
+    )
+    description = str(description_value or description_from_body(body, keyword)).strip()
+
+    tags_value = first_value("tags", "keywords")
+    if isinstance(tags_value, list):
+        tags = [str(tag).strip() for tag in tags_value if str(tag).strip()]
+    elif isinstance(tags_value, str):
+        tags = [part.strip() for part in re.split(r"[,;\n]", tags_value) if part.strip()]
+    else:
+        tags = [keyword, "buying guide", "product research"]
+
+    category_value = first_value("category", "categories")
+    if isinstance(category_value, list):
+        category = str(category_value[0]).strip() if category_value else infer_category(keyword)
+    else:
+        category = str(category_value or infer_category(keyword)).strip()
+
+    return {
+        "title": title,
+        "slug": slug,
+        "description": truncate_description(description),
+        "tags": unique_strings(tags)[:8],
+        "category": category,
+        "body": body,
+    }
+
+
+def description_from_body(body: str, keyword: str) -> str:
+    plain = re.sub(r"```.*?```", " ", body, flags=re.S)
+    plain = re.sub(r"[#>*_`\[\]\(\)-]+", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if plain:
+        return plain[:157].rstrip(" ,.;:") + "..."
+    return f"A practical guide to choosing the {keyword}."
+
+
+def truncate_description(value: str, limit: int = 160) -> str:
+    normalized = re.sub(r"\s+", " ", value).strip()
+    if len(normalized) <= limit:
+        return normalized
+    shortened = normalized[: limit + 1].rsplit(" ", 1)[0].rstrip(" ,.;:")
+    return shortened + "."
 
 
 def generate_template_article(keyword: str) -> dict[str, object]:
