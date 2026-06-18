@@ -1,0 +1,62 @@
+name: Generate daily articles
+
+on:
+  schedule:
+    # 08:00 Beijing time = 00:00 UTC
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "How many new keyword articles to generate"
+        required: false
+        default: "1"
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-5.5' }}
+      OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL || 'https://api.openai.com/v1' }}
+      OPENAI_API_MODE: ${{ vars.OPENAI_API_MODE || 'responses' }}
+      OPENAI_AUTH_TYPE: ${{ vars.OPENAI_AUTH_TYPE || 'bearer' }}
+      REQUIRE_OPENAI: "1"
+      ARTICLE_LIMIT: ${{ inputs.limit || '1' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: "0.163.1"
+          extended: true
+
+      - name: Generate articles
+        run: python scripts/generate_articles.py --limit "$ARTICLE_LIMIT"
+
+      - name: Build site
+        run: hugo --gc --minify
+
+      - name: Commit generated articles
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content/posts
+          if git diff --cached --quiet; then
+            echo "No new articles to commit."
+          else
+            git commit -m "Generate daily SEO articles"
+            git push
+          fi

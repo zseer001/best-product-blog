@@ -1,0 +1,46 @@
+{{- if .IsHome -}}
+{{- $website := dict
+  "@context" "https://schema.org"
+  "@type" "WebSite"
+  "name" site.Title
+  "url" site.Home.Permalink
+  "description" (site.Params.description | default site.Title)
+  "publisher" (dict "@type" "Organization" "name" site.Title)
+-}}
+<script type="application/ld+json">{{ $website | jsonify | safeJS }}</script>
+{{- else if or .IsPage .IsSection -}}
+{{- $items := slice (dict "@type" "ListItem" "position" 1 "name" "Home" "item" site.Home.Permalink) -}}
+{{- if and .Section (not .IsSection) -}}
+  {{- with site.GetPage .Section -}}
+    {{- $items = $items | append (dict "@type" "ListItem" "position" 2 "name" .Title "item" .Permalink) -}}
+    {{- $items = $items | append (dict "@type" "ListItem" "position" 3 "name" $.Title "item" $.Permalink) -}}
+  {{- else -}}
+    {{- $items = $items | append (dict "@type" "ListItem" "position" 2 "name" $.Title "item" $.Permalink) -}}
+  {{- end -}}
+{{- else -}}
+  {{- $items = $items | append (dict "@type" "ListItem" "position" 2 "name" .Title "item" .Permalink) -}}
+{{- end -}}
+{{- $breadcrumbs := dict
+  "@context" "https://schema.org"
+  "@type" "BreadcrumbList"
+  "itemListElement" $items
+-}}
+<script type="application/ld+json">{{ $breadcrumbs | jsonify | safeJS }}</script>
+{{- if .IsPage -}}
+{{- $description := .Description | default (.Summary | plainify) -}}
+{{- $article := dict
+  "@context" "https://schema.org"
+  "@type" "Article"
+  "headline" .Title
+  "description" $description
+  "datePublished" (.Date.Format "2006-01-02T15:04:05-07:00")
+  "dateModified" (.Lastmod.Format "2006-01-02T15:04:05-07:00")
+  "author" (dict "@type" "Organization" "name" (site.Params.author | default site.Title))
+  "publisher" (dict "@type" "Organization" "name" site.Title "logo" (dict "@type" "ImageObject" "url" (site.Params.assets.favicon | default "favicon.ico" | absURL)))
+  "mainEntityOfPage" (dict "@type" "WebPage" "@id" .Permalink)
+  "keywords" (.Params.keywords | default .Params.tags)
+-}}
+<script type="application/ld+json">{{ $article | jsonify | safeJS }}</script>
+{{- end -}}
+{{- end -}}
+
